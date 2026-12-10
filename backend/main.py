@@ -2,6 +2,7 @@ from typing import Literal
 from pydantic import BaseModel
 from fastapi import FastAPI, HTTPException
 from database import get_connection
+from fastapi.middleware.cors import CORSMiddleware
 
 class TicketCreate(BaseModel):
     title: str
@@ -12,6 +13,14 @@ app = FastAPI(
     title="ResolveAI API",
     description="AI-Powered IT Help Desk and Automation Platform",
     version="1.0.0"
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:5173"],
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 class TicketStatusUpdate(BaseModel):
     status: Literal[
@@ -24,7 +33,7 @@ class TicketStatusUpdate(BaseModel):
 
 
 class TicketAssignment(BaseModel):
-    assigned_to: int
+    assigned_to: int | None
 
 
 class TicketPriorityUpdate(BaseModel):
@@ -166,6 +175,7 @@ def update_ticket_status(ticket_id: int, ticket: TicketStatusUpdate):
 
     finally:
         connection.close()
+
 @app.patch("/tickets/{ticket_id}/assign")
 def assign_ticket(ticket_id: int, assignment: TicketAssignment):
     connection = get_connection()
@@ -182,22 +192,23 @@ def assign_ticket(ticket_id: int, assignment: TicketAssignment):
                 detail="Ticket not found"
             )
 
-        technician = connection.execute(
-            "SELECT id, role FROM users WHERE id = ?",
-            (assignment.assigned_to,)
-        ).fetchone()
+        if assignment.assigned_to is not None:
+            technician = connection.execute(
+                "SELECT id, role FROM users WHERE id = ?",
+                (assignment.assigned_to,)
+            ).fetchone()
 
-        if technician is None:
-            raise HTTPException(
-                status_code=404,
-                detail="User not found"
-            )
+            if technician is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail="User not found"
+                )
 
-        if technician["role"] != "IT Technician":
-            raise HTTPException(
-                status_code=400,
-                detail="User is not an IT Technician"
-            )
+            if technician["role"] != "IT Technician":
+                raise HTTPException(
+                    status_code=400,
+                    detail="User is not an IT Technician"
+                )
 
         connection.execute("""
             UPDATE tickets
@@ -216,6 +227,7 @@ def assign_ticket(ticket_id: int, assignment: TicketAssignment):
 
     finally:
         connection.close()
+
 
 @app.patch("/tickets/{ticket_id}/priority")
 def update_ticket_priority(ticket_id: int, ticket: TicketPriorityUpdate):
@@ -242,6 +254,20 @@ def update_ticket_priority(ticket_id: int, ticket: TicketPriorityUpdate):
         ).fetchone()
 
         return dict(updated_ticket)
+
+    finally:
+        connection.close()
+
+@app.get("/users")
+def get_users():
+    connection = get_connection()
+
+    try:
+        users = connection.execute(
+            "SELECT id, name, role FROM users ORDER BY name"
+        ).fetchall()
+
+        return [dict(user) for user in users]
 
     finally:
         connection.close()
